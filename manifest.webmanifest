@@ -1,0 +1,17 @@
+{
+  "name": "Ludo Cuyano",
+  "short_name": "Ludo Cuyano",
+  "description": "El ludo de siempre, en medio de la viña. De 2 a 6 jugadores, en el mismo cel o en línea.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#3a0d1b",
+  "theme_color": "#7a1630",
+  "icons": [
+    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
