@@ -7,4 +7,4 @@ Jugar: https://robertozapata-has.github.io/ludo-cuyano/
 - 3D con Three.js y dado con física real (cannon-es)
 - En línea con PeerJS: el cel del anfitrión es el centro de la partida
 - Instalable en el cel (PWA); el modo local funciona sin internet
-- Portada opcional: `portada.png` en esta carpeta
+- Portada opcional: `portada.jpg` en esta carpeta
