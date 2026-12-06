@@ -120,6 +120,8 @@ button{font:inherit;cursor:pointer}
 <h1>Ludo Cuyano</h1>
 <p class="sub">El ludo de siempre, en medio de la viña. De 2 a 6 jugadores en el mismo tablero.</p>
 <button class="installBtn inst hide"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Instalar en el cel</button>
+<div id="pending" class="pend hide"><div id="pendTxt"></div><button id="pendGo"></button></div>
+<style>.pend{background:#fbe9c4;border:2px solid var(--gold);border-radius:16px;padding:12px;margin:0 0 12px;font-weight:700;font-size:15px}.pend button{margin-top:8px;width:100%;min-height:46px;border:0;border-radius:12px;background:var(--wine);color:#fff;font:800 16px Nunito}</style>
 <div id="hostSetup">
 <div class="lbl">Modo</div>
 <div class="seg" id="mode"><button data-m="local" class="on">En este cel</button><button data-m="online">En línea</button></div>
@@ -144,7 +146,7 @@ button{font:inherit;cursor:pointer}
 <button class="big" id="join">Entrar a la sala</button></div>
 <div id="gLobby"></div>
 <div id="gMsg" class="netmsg"></div>
-<button class="big sec" id="gLocal">Mejor jugar en este cel</button>
+<button class="big sec hide" id="gLocal">Dejar la invitación y jugar en este cel</button>
 </div>
 </div></div>
 
@@ -575,25 +577,46 @@ $('roll').onclick=()=>{beep(1,.001); humanRoll();};
 const PFX='ludocuyano-'; const PEER_OPTS=window.__peerOpts||{};
 function sendAll(m){NET.guests.forEach(g=>{try{g.conn.open&&g.conn.send(m);}catch(e){}});}
 function sendHost(m){try{NET.host&&NET.host.open&&NET.host.send(m);}catch(e){}}
-function netErr(e,el){const t=String(e&&e.type||e);
-  $(el).textContent=t==='peer-unavailable'?'No encontré esa sala: pedile al anfitrión un link nuevo.':
-    (t==='browser-incompatible'||t==='webrtc'||t==='unavailable-id'||!window.Peer)?'El modo en línea no anda en esta vista. Abrí el juego desde su página de GitHub.':'No pude abrir la conexión. Si estás viendo el juego dentro de Claude, abrilo desde su página de GitHub; si no, revisá internet y probá de nuevo.';}
-function startHost(){
-  if(!window.Peer) return netErr('webrtc','netMsg');
-  NET.code=Math.random().toString(36).slice(2,7); $('netMsg').textContent='Creando la sala…';
-  let peer; try{peer=new Peer(PFX+NET.code,PEER_OPTS);}catch(e){return netErr('webrtc','netMsg');}
+function netErr(e,el){const t=String(e&&e.type||e), h=location.hostname;
+  const realSite=/github\.io$/.test(h)||h==='localhost'||h==='127.0.0.1';
+  $(el).textContent=(!window.Peer||t==='nopeer'||!realSite)?'El modo en línea no anda dentro de Claude: abrí el juego desde robertozapata-has.github.io/ludo-cuyano':
+    t==='browser-incompatible'?'Este navegador no deja jugar en línea. Probá con Chrome.':
+    'No me pude conectar al servidor de salas. Revisá internet y probá de nuevo.';}
+const NETERR=['network','server-error','socket-error','socket-closed','disconnected'];
+function saveRoom(){try{localStorage.setItem('ludoCuyanoSala',JSON.stringify({code:NET.code,t:Date.now()}));}catch(e){}}
+function roomState(st){NET.roomSt=st; if(phase!=='setup'||NET.mode!=='host') return;
+  $('netMsg').textContent=st==='ok'?'Sala abierta. Mandá el link y volvé al juego: cuando estén todos, tocá Empezar.':st==='re'?'Reconectando la sala…':'Creando la sala…';}
+function startHost(code){
+  if(!window.Peer) return netErr('nopeer','netMsg');
+  NET.code=code||Math.random().toString(36).slice(2,7); NET.mode='host'; NET.myId='host'; NET.wantHost=true;
+  roomState('new'); openHostPeer(0);
+}
+function openHostPeer(tries){
+  clearTimeout(NET.hostTo); try{NET.peer&&NET.peer.destroy();}catch(e){}
+  let peer; try{peer=new Peer(PFX+NET.code,PEER_OPTS);}catch(e){return netErr('nopeer','netMsg');}
   NET.peer=peer;
-  const to=setTimeout(()=>{if(!NET.open) netErr('webrtc','netMsg');},12000);
-  peer.on('open',()=>{clearTimeout(to); NET.open=true; NET.mode='host'; NET.myId='host'; const url=location.href.split('#')[0]+'#sala-'+NET.code;
+  const retry=ms=>{clearTimeout(NET.hostTo); NET.hostTo=setTimeout(()=>{if(NET.peer===peer&&!peer.open) openHostPeer(tries+1);},ms);};
+  NET.hostTo=setTimeout(()=>{if(!peer.open){ if(!NET.open&&tries>=2) netErr('network','netMsg'); retry(3000);}},12000);
+  peer.on('open',()=>{clearTimeout(NET.hostTo); const first=!NET.open; NET.open=true; saveRoom();
+    const url=location.href.split('#')[0]+'#sala-'+NET.code;
     $('link').value=url; $('wa').href='https://wa.me/?text='+encodeURIComponent('¿Un Ludo Cuyano? Entrá acá: '+url);
-    $('share').classList.remove('hide'); $('netMsg').textContent='Sala abierta. Cuando estén todos, tocá Empezar.'; renderSetup();});
-  peer.on('error',e=>{if(!NET.open) {clearTimeout(to); netErr(e,'netMsg');}});
+    $('share').classList.remove('hide'); roomState('ok'); if(first) renderSetup();});
+  peer.on('disconnected',()=>{if(NET.peer!==peer||peer.destroyed) return; roomState('re'); setTimeout(()=>{try{if(peer.disconnected&&!peer.destroyed) peer.reconnect();}catch(e){}},800);});
+  peer.on('error',e=>{if(NET.peer!==peer) return; const t=e&&e.type;
+    if(t==='unavailable-id'){ roomState('re'); retry(4000); }          // el servidor todavía guarda la sesión vieja: esperar y volver a pedir el mismo código
+    else if(NETERR.includes(t)){ roomState('re'); if(!peer.open) retry(3000); }
+    else if(t==='peer-unavailable'){}
+    else if(!NET.open) netErr(e,'netMsg');});
   peer.on('connection',conn=>{
     conn.on('data',m=>onHostData(conn,m));
     conn.on('close',()=>dropGuest(conn.peer));
     conn.on('error',()=>dropGuest(conn.peer));
   });
 }
+/* al volver al juego (después de mandar el link por WhatsApp) la sala se reabre con el mismo código */
+function checkHost(){ if(NET.mode!=='host'||!NET.wantHost||!NET.peer||document.visibilityState!=='visible') return;
+  const p=NET.peer; if(p.destroyed) openHostPeer(0); else if(p.disconnected){roomState('re'); try{p.reconnect();}catch(e){openHostPeer(0);}}}
+document.addEventListener('visibilitychange',checkHost); setInterval(checkHost,5000);
 function onHostData(conn,m){
   if(!m||typeof m!=='object') return;
   if(m.t==='chat'){hostChat(conn.peer,m.txt); return;}
@@ -618,32 +641,60 @@ function lobbySeats(){const seats=seatsFor(setupN); let gi=0;
 function pushLobby(){ if(NET.mode!=='host') return; const rows=lobbySeats(); NET.guests.forEach(g=>{try{g.conn.send({t:'lobby',rows,you:g.id});}catch(e){}}); }
 
 /* invitado */
+function saveInvite(){try{localStorage.setItem('ludoCuyanoInvite',JSON.stringify({code:NET.code,t:Date.now()}));}catch(e){}}
+function clearInvite(){try{localStorage.removeItem('ludoCuyanoInvite');}catch(e){}}
 function startGuest(code){
-  NET.mode='guest'; NET.code=code;
-  $('hostSetup').classList.add('hide'); $('guestSetup').classList.remove('hide');
+  NET.mode='guest'; NET.code=code; saveInvite();
+  if(location.hash!=='#sala-'+code) history.replaceState(null,'',location.href.split('#')[0]+'#sala-'+code);
+  $('hostSetup').classList.add('hide'); $('guestSetup').classList.remove('hide'); $('pending').classList.add('hide');
+  document.querySelectorAll('.installBtn').forEach(b=>b.classList.add('hide'));
+  $('gLocal').classList.add('hide');
   try{$('gName').value=localStorage.getItem('ludoCuyanoName')||'';}catch(e){}
 }
 function joinRoom(){
-  const name=$('gName').value.trim()||'Invitado'; try{localStorage.setItem('ludoCuyanoName',name);}catch(e){}
-  if(!window.Peer) return netErr('webrtc','gMsg');
-  $('gMsg').textContent='Buscando la sala…'; $('join').disabled=true;
-  let peer; try{peer=new Peer(PEER_OPTS);}catch(e){return netErr('webrtc','gMsg');}
-  NET.peer=peer;
-  const to=setTimeout(()=>{if(!NET.open){netErr('webrtc','gMsg'); $('join').disabled=false;}},14000);
-  peer.on('error',e=>{clearTimeout(to); netErr(e,'gMsg'); $('join').disabled=false;});
-  peer.on('open',id=>{NET.myId=id; const conn=peer.connect(PFX+NET.code,{reliable:true}); NET.host=conn;
-    conn.on('open',()=>{clearTimeout(to); NET.open=true; conn.send({t:'hello',name}); $('gForm').classList.add('hide'); $('gMsg').textContent='¡Adentro! Esperando que el anfitrión empiece…';});
-    conn.on('data',onGuestData);
-    conn.on('close',()=>{if(NET.mode==='guest'&&!NET.kicked){toast('Se cortó la conexión con el anfitrión'); $('gMsg').textContent='Se cortó la conexión con el anfitrión.'; if(G){phase='over'; setHud(false); $('setup').classList.remove('hide');}}});
-  });
+  const name=$('gName').value.trim()||'Invitado'; NET.myName=name; try{localStorage.setItem('ludoCuyanoName',name);}catch(e){}
+  if(!window.Peer) return netErr('nopeer','gMsg');
+  $('join').disabled=true; $('gLocal').classList.add('hide'); NET.joinTry=0; NET.joining=true; NET.kicked=false;
+  $('gMsg').textContent='Buscando la sala…'; guestPeer();
 }
+function guestPeer(){
+  try{NET.peer&&NET.peer.destroy();}catch(e){}
+  let peer; try{peer=new Peer(PEER_OPTS);}catch(e){return netErr('nopeer','gMsg');}
+  NET.peer=peer;
+  const to=setTimeout(()=>{if(NET.peer===peer&&!peer.open){ if(++NET.joinTry>4){netErr('network','gMsg'); giveUp();} else guestPeer(); }},10000);
+  peer.on('open',id=>{clearTimeout(to); NET.myId=id; tryConnect();});
+  peer.on('disconnected',()=>{if(NET.peer===peer&&!peer.destroyed) setTimeout(()=>{try{peer.reconnect();}catch(e){}},800);});
+  peer.on('error',e=>{if(NET.peer!==peer) return; const t=e&&e.type;
+    if(t==='peer-unavailable') retryLater('lost');                 // la sala no está registrada ahora: el anfitrión puede haber salido un momento
+    else if(NETERR.includes(t)){ if(!NET.open){ $('gMsg').textContent='Sin conexión con el servidor, reintentando…'; clearTimeout(to); setTimeout(()=>{if(NET.peer===peer&&!NET.open) guestPeer();},3000);} }
+    else if(!NET.open){netErr(e,'gMsg'); giveUp();}});
+}
+function tryConnect(){
+  const peer=NET.peer; if(!peer||!peer.open||NET.open||!NET.joining) return;
+  NET.joinTry++; let opened=false;
+  const conn=peer.connect(PFX+NET.code,{reliable:true}); NET.host=conn;
+  const to=setTimeout(()=>{if(!opened){try{conn.close();}catch(e){} retryLater('slow');}},12000);
+  conn.on('open',()=>{opened=true; clearTimeout(to); clearTimeout(NET.rt); NET.open=true; NET.joining=false;
+    conn.send({t:'hello',name:NET.myName}); $('gForm').classList.add('hide'); $('gMsg').textContent='¡Adentro! Esperando que el anfitrión empiece…';});
+  conn.on('data',onGuestData);
+  conn.on('close',()=>{if(!opened||NET.host!==conn) return; NET.open=false;
+    if(NET.mode==='guest'&&!NET.kicked){toast('Se cortó la conexión con el anfitrión'); $('gMsg').textContent='Se cortó la conexión con el anfitrión.';
+      $('gForm').classList.remove('hide'); $('join').disabled=false; $('join').textContent='Volver a entrar'; $('gLocal').classList.remove('hide');
+      if(G){phase='over'; setHud(false); $('setup').classList.remove('hide');}}});
+}
+function retryLater(kind){ if(NET.open||!NET.joining) return; clearTimeout(NET.rt);
+  if(NET.joinTry>=30){ $('gMsg').textContent='No encuentro la sala. Pedile al anfitrión que abra el juego (el mismo link sigue sirviendo) y tocá Reintentar.'; giveUp(); return;}
+  $('gMsg').textContent=kind==='slow'?`Encontré la sala pero la conexión está lenta, sigo probando… (${NET.joinTry})`:
+    `Todavía no encuentro la sala. Si el anfitrión salió del juego, que vuelva a abrirlo: sigo buscando… (${NET.joinTry})`;
+  NET.rt=setTimeout(tryConnect,3000);}
+function giveUp(){NET.joining=false; $('join').disabled=false; $('join').textContent='Reintentar'; $('gLocal').classList.remove('hide');}
 function onGuestData(m){
   if(!m||typeof m!=='object') return;
   if(m.t==='chat'){showChat(m); return;}
   if(m.t==='lobby'){ if(G){G=null; phase='setup'; pieceMeshes.flat().forEach(x=>scene.remove(x)); pieceMeshes=[]; $('win').classList.add('hide'); setHud(false); $('setup').classList.remove('hide'); $('gMsg').textContent='Esperando que el anfitrión empiece…';}
     renderGuestLobby(m.rows); return;}
   if(m.t==='full'){ NET.kicked=true; $('gMsg').textContent=m.why||'No hay lugar en la sala.'; return;}
-  if(m.t==='ev') enqueue(m.ev);
+  if(m.t==='ev'){ if(m.ev&&m.ev.t==='start') clearInvite(); enqueue(m.ev);}
 }
 function renderGuestLobby(rows){
   const n=rows.length, N=boardN(n);
@@ -702,7 +753,7 @@ $('go').onclick=()=>{beep(1,.001); saveCfg();
 };
 $('copy').onclick=async()=>{const i=$('link'); try{await navigator.clipboard.writeText(i.value); toast('Link copiado');}catch(e){i.select(); toast('Mantené apretado para copiar');}};
 $('join').onclick=()=>{beep(1,.001); joinRoom();};
-$('gLocal').onclick=()=>{try{NET.peer&&NET.peer.destroy();}catch(e){} Object.assign(NET,{mode:'local',myId:'host',peer:null,host:null,open:false}); history.replaceState(null,'',location.href.split('#')[0]);
+$('gLocal').onclick=()=>{clearInvite(); clearTimeout(NET.rt); NET.joining=false; try{NET.peer&&NET.peer.destroy();}catch(e){} Object.assign(NET,{mode:'local',myId:'host',peer:null,host:null,open:false}); history.replaceState(null,'',location.href.split('#')[0]);
   $('guestSetup').classList.add('hide'); $('hostSetup').classList.remove('hide'); uiMode='local'; renderSetup();};
 $('menuBtn').onclick=()=>{$('menu').classList.remove('hide');};
 $('resume').onclick=()=>$('menu').classList.add('hide');
@@ -764,6 +815,14 @@ window.ludoTestPick=()=>{if(hl.length) humanPick(hl[0].j);};
 const hm=location.hash.match(/^#sala-([a-z0-9]{4,8})$/);
 resize();
 if(hm) startGuest(hm[1]);
+else {
+  const fresh=(k,min)=>{try{const v=JSON.parse(localStorage.getItem(k)||'null'); return v&&v.code&&Date.now()-v.t<min*60000?v:null;}catch(e){return null;}};
+  const inv=fresh('ludoCuyanoInvite',40), room=fresh('ludoCuyanoSala',40);
+  if(inv){$('pendTxt').textContent='Te invitaron a una partida en línea hace un rato.'; $('pendGo').textContent='Entrar a esa sala';
+    $('pendGo').onclick=()=>{startGuest(inv.code);}; $('pending').classList.remove('hide');}
+  else if(room){$('pendTxt').textContent='Tenías una sala abierta. Si tus amigos ya tienen el link, reabrila y entran igual.'; $('pendGo').textContent='Reabrir mi sala';
+    $('pendGo').onclick=()=>{$('pending').classList.add('hide'); uiMode='online'; startHost(room.code); renderSetup();}; $('pending').classList.remove('hide');}
+}
 renderSetup(); if(hm){ buildBoard(4,[0,1,2,3],{}); }
 document.fonts&&document.fonts.ready.then(()=>{if(phase==='setup'&&NET.mode!=='guest') renderSetup();});
 dieMesh.position.set(0,TOP+DS/2+.02,geo.a+3.5); dieMesh.rotation.set(0,.4,0);
@@ -773,7 +832,7 @@ $('loading').remove(); loop();
   const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
   const ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
   let swOK=false, done=false;
-  const paint=()=>{const show=!standalone&&!done&&(window.__bip||swOK); document.querySelectorAll('.installBtn').forEach(b=>b.classList.toggle('hide',!show));};
+  const paint=()=>{const show=!standalone&&!done&&NET.mode!=='guest'&&(window.__bip||swOK); document.querySelectorAll('.installBtn').forEach(b=>b.classList.toggle('hide',!show));};
   if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){
     try{navigator.serviceWorker.register('sw.js').then(()=>{swOK=true; paint();}).catch(()=>{});}catch(e){}
   }
