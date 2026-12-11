@@ -1,5 +1,5 @@
 // Ludo Cuyano: guarda el juego en el cel para abrirlo rápido y jugar local sin internet.
-const C = 'ludo-cuyano-v3';
+const C = 'ludo-cuyano-v4';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './portada.jpg'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(C).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
